@@ -771,6 +771,10 @@ typedef struct CPUArchState {
      */
     bool event_register;
 
+    /* Per-vCPU EL1 context for VMApple under HVF. */
+    uint64_t vmapple_aspsr;
+    uint64_t vmapple_afpcr;
+
     /* Fields up to this point are cleared by a CPU reset */
     struct {} end_reset_fields;
 

@@ -1324,6 +1324,25 @@ static int cpu_post_load(void *opaque, int version_id)
     return 0;
 }
 
+static bool vmapple_aux_needed(void *opaque)
+{
+    ARMCPU *cpu = opaque;
+
+    return cpu->env.vmapple_aspsr || cpu->env.vmapple_afpcr;
+}
+
+static const VMStateDescription vmstate_vmapple_aux = {
+    .name = "cpu/vmapple-aux",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = vmapple_aux_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT64(env.vmapple_aspsr, ARMCPU),
+        VMSTATE_UINT64(env.vmapple_afpcr, ARMCPU),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 const VMStateDescription vmstate_arm_cpu = {
     .name = "cpu",
     .version_id = 22,
@@ -1401,6 +1420,7 @@ const VMStateDescription vmstate_arm_cpu = {
         VMSTATE_END_OF_LIST()
     },
     .subsections = (const VMStateDescription * const []) {
+        &vmstate_vmapple_aux,
         &vmstate_vfp,
         &vmstate_m,
         &vmstate_thumb2ee,

@@ -185,6 +185,8 @@ void hvf_arm_init_debug(void)
            SYSREG_CRN_MASK, \
            SYSREG_CRM_MASK, \
            SYSREG_OP2_MASK)
+#define SYSREG_APPLE_ASPSR_EL1 SYSREG(3, 6, 15, 8, 3)
+#define SYSREG_APPLE_AFPCR_EL0 SYSREG(3, 6, 15, 2, 5)
 #define SYSREG_OSLAR_EL1      SYSREG(2, 0, 1, 0, 4)
 #define SYSREG_OSLSR_EL1      SYSREG(2, 0, 1, 1, 4)
 #define SYSREG_OSDLR_EL1      SYSREG(2, 0, 1, 3, 4)
@@ -1717,10 +1719,45 @@ static bool is_id_sysreg(uint32_t reg)
            SYSREG_CRM(reg) < 8;
 }
 
+/*
+ * XNU saves and restores these two Apple-specific slots at EL1. HVF
+ * exposes the traps here only with a userspace GIC. Preserve the whole
+ * value on this vCPU, not in a process-global or host thread-local slot.
+ * This implements the context transfers only. Do not advertise new CPU
+ * features or grant guest EL0 access, or change the host FP environment.
+ */
+static uint64_t *hvf_vmapple_slot(CPUState *cpu, uint32_t reg)
+{
+    uint64_t ps;
+    CPUARMState *env;
+
+    if ((reg != SYSREG_APPLE_ASPSR_EL1 && reg != SYSREG_APPLE_AFPCR_EL0) ||
+        hvf_irqchip_in_kernel() || hvf_nested_virt_enabled() ||
+        !object_dynamic_cast(OBJECT(current_machine),
+                             MACHINE_TYPE_NAME("vmapple")) ||
+        hv_vcpu_get_reg(cpu->accel->fd, HV_REG_CPSR, &ps) != HV_SUCCESS) {
+        return NULL;
+    }
+    ps &= PSTATE_nRW | PSTATE_M;
+    if (ps != PSTATE_MODE_EL1h && ps != PSTATE_MODE_EL1t) {
+        return NULL;
+    }
+
+    env = &ARM_CPU(cpu)->env;
+    return reg == SYSREG_APPLE_ASPSR_EL1 ? &env->vmapple_aspsr
+                                        : &env->vmapple_afpcr;
+}
+
 static int hvf_sysreg_read(CPUState *cpu, uint32_t reg, uint64_t *val)
 {
     ARMCPU *arm_cpu = ARM_CPU(cpu);
     CPUARMState *env = &arm_cpu->env;
+    uint64_t *slot = hvf_vmapple_slot(cpu, reg);
+
+    if (slot) {
+        *val = *slot;
+        return 0;
+    }
 
     if (!hvf_irqchip_in_kernel() && arm_feature(env, ARM_FEATURE_PMU)) {
         switch (reg) {
@@ -1998,6 +2035,7 @@ static int hvf_sysreg_write(CPUState *cpu, uint32_t reg, uint64_t val)
 {
     ARMCPU *arm_cpu = ARM_CPU(cpu);
     CPUARMState *env = &arm_cpu->env;
+    uint64_t *slot = hvf_vmapple_slot(cpu, reg);
 
     trace_hvf_sysreg_write(reg,
                            SYSREG_OP0(reg),
@@ -2006,6 +2044,11 @@ static int hvf_sysreg_write(CPUState *cpu, uint32_t reg, uint64_t val)
                            SYSREG_CRM(reg),
                            SYSREG_OP2(reg),
                            val);
+
+    if (slot) {
+        *slot = val;
+        return 0;
+    }
 
     if (!hvf_irqchip_in_kernel() && arm_feature(env, ARM_FEATURE_PMU)) {
         switch (reg) {
